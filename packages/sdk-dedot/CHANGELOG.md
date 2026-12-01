@@ -1,5 +1,12 @@
 # Changelog
 
+## [14.6.1](https://github.com/paraspell/xcm-tools/compare/sdk-dedot-v14.6.0...sdk-dedot-v14.6.1) (2026-12-01)
+
+
+### Miscellaneous Chores
+
+* **sdk-dedot:** Synchronize main versions
+
 ## [14.6.0](https://github.com/paraspell/xcm-tools/compare/sdk-dedot-v14.5.4...sdk-dedot-v14.6.0) (2026-11-28)
 
 
