@@ -25,6 +25,40 @@ describe('applyDecimalAbstraction', () => {
       expect(applyDecimalAbstraction(15n, 10, true)).toBe(15n)
     })
 
+    it.each<[TAmount, number, bigint]>([
+      ['3', 0, 3n],
+      ['1.00', 0, 1n],
+      ['1.50', 1, 15n],
+      ['0.1000', 2, 10n],
+      ['1.23', 2, 123n],
+      [1.23, 2, 123n],
+      ['1.5', 6, 1_500_000n]
+    ])(
+      'accepts %s at %d decimals when representable without rounding',
+      (amount, decimals, expected) => {
+        expect(applyDecimalAbstraction(amount, decimals, true)).toBe(expected)
+      }
+    )
+
+    it.each<[TAmount, number]>([
+      ['0.4', 0],
+      [0.4, 0],
+      ['1.5', 0],
+      [1.5, 0],
+      ['2.5', 0],
+      ['2.4', 0],
+      ['0.005', 2],
+      [0.005, 2],
+      ['1.005', 2],
+      ['1.9999999', 6],
+      [1e-7, 6]
+    ])(
+      'throws NumberFormatError for over-precision amount %s at %d decimals',
+      (amount, decimals) => {
+        expect(() => applyDecimalAbstraction(amount, decimals, true)).toThrow(NumberFormatError)
+      }
+    )
+
     it.each<[TAmount, bigint]>([
       ['15', 15n],
       ['12.7', 12n],

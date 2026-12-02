@@ -53,5 +53,14 @@ export const applyDecimalAbstraction = (
     return BigInt(strAmount)
   }
 
+  const [, fraction = ''] = strAmount.split('.')
+  const significantFraction = fraction.replace(/0+$/, '')
+
+  if (significantFraction.length > decimals) {
+    throw new NumberFormatError(
+      `Amount ${strAmount} has more decimal places (${significantFraction.length}) than the asset supports (${decimals})`
+    )
+  }
+
   return parseUnits(strAmount, decimals)
 }
