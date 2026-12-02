@@ -80,8 +80,6 @@ describe('HydrationExchange', () => {
         .mockResolvedValueOnce({ decimals: 12, id: 2, symbol: 'XYZ' } as Asset)
         .mockResolvedValueOnce({ decimals: 12, id: 999, symbol: 'HDX' } as Asset);
 
-      vi.mocked(utils.calculateFee).mockResolvedValueOnce(10n);
-
       const mockTrade = {
         amountOut: 10000000000000000n,
       } as unknown as Trade;
@@ -157,8 +155,6 @@ describe('HydrationExchange', () => {
         .mockResolvedValueOnce({ decimals: 12, id: 999, symbol: 'HDX' } as Asset)
         .mockResolvedValueOnce({ decimals: 12, id: 999, symbol: 'HDX' } as Asset);
 
-      vi.mocked(utils.calculateFee).mockResolvedValueOnce(10n);
-
       vi.spyOn(mockTradeRouter, 'getBestSell').mockResolvedValue({
         amountOut: 10000000000000000n,
       } as unknown as Trade);
@@ -185,11 +181,9 @@ describe('HydrationExchange', () => {
       expect(result.amountOut).toBe(9999999999999989n);
     });
 
-    it('throws if the amountWithoutFee becomes negative', async () => {
+    it('throws if the amountWithoutFee becomes zero or negative', async () => {
       vi.spyOn(utils, 'getAssetInfo').mockResolvedValueOnce({ decimals: 12, id: 1 } as Asset);
       vi.spyOn(utils, 'getAssetInfo').mockResolvedValueOnce({ decimals: 12, id: 2 } as Asset);
-
-      vi.mocked(utils.calculateFee).mockResolvedValueOnce(150n);
 
       const options = {
         origin: {
@@ -198,7 +192,7 @@ describe('HydrationExchange', () => {
         assetFrom: { symbol: 'ABC' },
         assetTo: { symbol: 'XYZ' },
         slippagePct: '1',
-        amount: 100n,
+        amount: 1n,
         apiPapi,
       } as TPapiSwapOptions<unknown, unknown, unknown>;
 
@@ -214,8 +208,6 @@ describe('HydrationExchange', () => {
         .mockResolvedValueOnce({ decimals: 12, id: 1, symbol: 'ABC' } as Asset)
         .mockResolvedValueOnce({ decimals: 12, id: 2, symbol: 'XYZ' } as Asset)
         .mockResolvedValueOnce({ decimals: 12, id: 999, symbol: 'HDX' } as Asset);
-
-      vi.mocked(utils.calculateFee).mockResolvedValueOnce(10n);
 
       const mockTrade = {
         amountOut: 10000000000000000n,
@@ -254,8 +246,6 @@ describe('HydrationExchange', () => {
         .mockResolvedValueOnce({ decimals: 12, id: 1, symbol: 'ABC' } as Asset)
         .mockResolvedValueOnce({ decimals: 12, id: 2, symbol: 'XYZ' } as Asset)
         .mockResolvedValueOnce({ decimals: 12, id: 999, symbol: 'HDX' } as Asset);
-
-      vi.mocked(utils.calculateFee).mockResolvedValueOnce(10n);
 
       const mockTrade = {
         amountOut: 5n,
@@ -375,6 +365,118 @@ describe('HydrationExchange', () => {
 
       await expect(chain.getAmountOut(options)).rejects.toThrow(InvalidCurrencyError);
       expect(mockDestroy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('quote vs execution input consistency', () => {
+    it('passes the same 99% fee-buffered input in getAmountOut and swapCurrency when origin is set', async () => {
+      vi.spyOn(utils, 'getAssetInfo').mockImplementation((_client, asset) => {
+        if ('symbol' in asset && asset.symbol === 'ABC') {
+          return Promise.resolve({ decimals: 12, id: 1, symbol: 'ABC' } as Asset);
+        }
+        if ('symbol' in asset && asset.symbol === 'HDX') {
+          return Promise.resolve({ decimals: 12, id: 999, symbol: 'HDX' } as Asset);
+        }
+        return Promise.resolve({ decimals: 12, id: 2, symbol: 'XYZ' } as Asset);
+      });
+
+      // Even if calculateFee would return a fee != 1% (e.g. 5%), swapCurrency uses DEST_FEE_BUFFER_PCT (-1%)
+      vi.mocked(utils.calculateFee).mockResolvedValue(50_000_000_000_000n);
+      vi.spyOn(mockTradeRouter, 'getSpotPrice').mockResolvedValue({
+        amount: 1_000_000_000_000n,
+        decimals: 12,
+      });
+
+      const getBestSellSpy = vi
+        .spyOn(mockTradeRouter, 'getBestSell')
+        .mockImplementation((_assetIn, _assetOut, amountIn) => {
+          const scaledOut = BigInt(Math.round(Number(amountIn) * 1e12)) * 2n;
+          return Promise.resolve({ amountOut: scaledOut } as unknown as Trade);
+        });
+
+      const amount = 1_000_000_000_000_000n; // 1000 ABC (12 decimals)
+      const origin = { chain: 'Acala' } as TPapiSwapOptions<unknown, unknown, unknown>['origin'];
+
+      const quotedAmountOut = await chain.getAmountOut({
+        assetFrom: { symbol: 'ABC' },
+        assetTo: { symbol: 'XYZ' },
+        amount,
+        origin,
+        slippagePct: '0',
+        apiPapi,
+      } as TPapiGetAmountOutOptions<unknown, unknown, unknown>);
+
+      const swapResult = await chain.swapCurrency(
+        {
+          assetFrom: { symbol: 'ABC' },
+          assetTo: { symbol: 'XYZ' },
+          amount,
+          origin,
+          slippagePct: '0',
+          sender: 'sender',
+          recipient: 'sender',
+          feeCalcAddress: 'sender',
+          apiPapi,
+        } as TPapiSwapOptions<unknown, unknown, unknown>,
+        0n,
+      );
+
+      expect(getBestSellSpy).toHaveBeenNthCalledWith(1, 1, 2, '990');
+      expect(getBestSellSpy).toHaveBeenNthCalledWith(2, 1, 2, '990');
+      expect(swapResult.amountOut).toBe(quotedAmountOut);
+      expect(utils.calculateFee).not.toHaveBeenCalled();
+    });
+
+    it('passes the full 100% input in both getAmountOut and swapCurrency when origin is undefined', async () => {
+      vi.spyOn(utils, 'getAssetInfo').mockImplementation((_client, asset) => {
+        if ('symbol' in asset && asset.symbol === 'ABC') {
+          return Promise.resolve({ decimals: 12, id: 1, symbol: 'ABC' } as Asset);
+        }
+        if ('symbol' in asset && asset.symbol === 'HDX') {
+          return Promise.resolve({ decimals: 12, id: 999, symbol: 'HDX' } as Asset);
+        }
+        return Promise.resolve({ decimals: 12, id: 2, symbol: 'XYZ' } as Asset);
+      });
+
+      vi.spyOn(mockTradeRouter, 'getSpotPrice').mockResolvedValue({
+        amount: 1_000_000_000_000n,
+        decimals: 12,
+      });
+
+      const getBestSellSpy = vi
+        .spyOn(mockTradeRouter, 'getBestSell')
+        .mockImplementation((_assetIn, _assetOut, amountIn) => {
+          const scaledOut = BigInt(Math.round(Number(amountIn) * 1e12)) * 2n;
+          return Promise.resolve({ amountOut: scaledOut } as unknown as Trade);
+        });
+
+      const amount = 1_000_000_000_000_000n; // 1000 ABC
+
+      const quotedAmountOut = await chain.getAmountOut({
+        assetFrom: { symbol: 'ABC' },
+        assetTo: { symbol: 'XYZ' },
+        amount,
+        slippagePct: '0',
+        apiPapi,
+      } as TPapiGetAmountOutOptions<unknown, unknown, unknown>);
+
+      const swapResult = await chain.swapCurrency(
+        {
+          assetFrom: { symbol: 'ABC' },
+          assetTo: { symbol: 'XYZ' },
+          amount,
+          slippagePct: '0',
+          sender: 'sender',
+          recipient: 'sender',
+          feeCalcAddress: 'sender',
+          apiPapi,
+        } as TPapiSwapOptions<unknown, unknown, unknown>,
+        0n,
+      );
+
+      expect(getBestSellSpy).toHaveBeenNthCalledWith(1, 1, 2, '1000');
+      expect(getBestSellSpy).toHaveBeenNthCalledWith(2, 1, 2, '1000');
+      expect(swapResult.amountOut).toBe(quotedAmountOut);
     });
   });
 });

@@ -23,7 +23,7 @@ import type {
 } from '../../types';
 import { pow10n } from '../../utils';
 import ExchangeChain from '../ExchangeChain';
-import { calculateFee, getAssetInfo } from './utils';
+import { getAssetInfo } from './utils';
 
 class HydrationExchange extends ExchangeChain<'PAPI'> {
   readonly apiType = 'PAPI';
@@ -52,17 +52,8 @@ class HydrationExchange extends ExchangeChain<'PAPI'> {
         throw new InvalidCurrencyError("Currency to doesn't exist");
       }
 
-      const tradeFee = await calculateFee(
-        options,
-        tradeRouter,
-        txBuilderFactory,
-        currencyFromInfo,
-        currencyToInfo,
-        currencyFromInfo.decimals,
-        this.chain,
-        toDestTransactionFee,
-      );
-      const amountWithoutFee = origin ? amount - tradeFee : amount;
+      const pctDestFee = origin ? DEST_FEE_BUFFER_PCT : 0;
+      const amountWithoutFee = padValueBy(amount, pctDestFee);
 
       if (amountWithoutFee <= 0n) throw new AmountTooLowError();
 
